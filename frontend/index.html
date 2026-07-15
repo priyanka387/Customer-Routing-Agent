@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Customer Complaint Routing Agent</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --accent: #6366f1;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 2rem 1rem;
+    }
+    .wrap { width: 100%; max-width: 560px; }
+    h1 { font-size: 1.5rem; margin: 0 0 0.25rem; }
+    p.sub { color: var(--muted); margin: 0 0 1.5rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.5rem;
+      margin-bottom: 1.25rem;
+    }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin: 0.75rem 0 0.25rem; }
+    input, textarea {
+      width: 100%;
+      padding: 0.6rem 0.75rem;
+      background: #0b1220;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.95rem;
+      font-family: inherit;
+    }
+    textarea { min-height: 110px; resize: vertical; }
+    button {
+      margin-top: 1.25rem;
+      width: 100%;
+      padding: 0.75rem;
+      background: var(--accent);
+      color: white;
+      border: none;
+      border-radius: 8px;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .result { display: none; }
+    .result.show { display: block; }
+    .row { display: flex; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
+    .row:last-child { border-bottom: none; }
+    .row .k { color: var(--muted); font-size: 0.85rem; }
+    .row .v { text-align: right; font-weight: 500; max-width: 60%; }
+    .badge { display: inline-block; padding: 0.15rem 0.6rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
+    .badge.High { background: #7f1d1d; color: #fecaca; }
+    .badge.Medium { background: #78350f; color: #fde68a; }
+    .badge.Low { background: #14532d; color: #bbf7d0; }
+    .flag { color: #fca5a5; font-weight: 600; }
+    .resp { margin-top: 1rem; padding: 1rem; background: #0b1220; border-radius: 8px; line-height: 1.5; }
+    ul.req { margin: 0.25rem 0 0; padding-left: 1.2rem; color: var(--text); }
+    .err { color: #fca5a5; margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Submit a Complaint</h1>
+    <p class="sub">Your complaint will be classified and routed automatically.</p>
+
+    <div class="card">
+      <form id="form">
+        <label for="name">Name</label>
+        <input id="name" required placeholder="Jane Doe" />
+
+        <label for="email">Email</label>
+        <input id="email" type="email" required placeholder="jane@example.com" />
+
+        <label for="title">Title</label>
+        <input id="title" required placeholder="Money debited but not received" />
+
+        <label for="description">Description</label>
+        <textarea id="description" required placeholder="Describe what happened..."></textarea>
+
+        <label for="reference_id">Reference ID (optional)</label>
+        <input id="reference_id" placeholder="TXN-998877" />
+
+        <button type="submit" id="submitBtn">Submit Complaint</button>
+      </form>
+    </div>
+
+    <div class="card result" id="result">
+      <div class="row"><span class="k">Ticket ID</span><span class="v" id="r_ticket_id"></span></div>
+      <div class="row"><span class="k">Department</span><span class="v" id="r_department"></span></div>
+      <div class="row"><span class="k">Priority</span><span class="v"><span id="r_priority" class="badge"></span></span></div>
+      <div class="row"><span class="k">Complaint Type</span><span class="v" id="r_complaint_type"></span></div>
+      <div class="row"><span class="k">Reason</span><span class="v" id="r_reason"></span></div>
+      <div class="row"><span class="k">Email Sent</span><span class="v" id="r_email_sent"></span></div>
+      <div class="row" id="r_review_row" style="display:none"><span class="k">Status</span><span class="v flag">⚠ Needs human review</span></div>
+      <div class="row" style="border-bottom:none"><span class="k">Required Information</span></div>
+      <ul class="req" id="r_required"></ul>
+      <div class="resp" id="r_customer_response"></div>
+    </div>
+
+    <div class="err" id="error"></div>
+  </div>
+
+  <script>
+    const API_URL = "http://localhost:8000/tickets";
+    const form = document.getElementById("form");
+    const result = document.getElementById("result");
+    const errorBox = document.getElementById("error");
+    const submitBtn = document.getElementById("submitBtn");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errorBox.textContent = "";
+      result.classList.remove("show");
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Submitting...";
+
+      const payload = {
+        name: document.getElementById("name").value,
+        email: document.getElementById("email").value,
+        title: document.getElementById("title").value,
+        description: document.getElementById("description").value,
+        reference_id: document.getElementById("reference_id").value || null,
+      };
+
+      try {
+        const res = await fetch(API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) throw new Error("Server responded " + res.status);
+        const data = await res.json();
+        renderResult(data);
+      } catch (err) {
+        errorBox.textContent = "Could not submit: " + err.message + " (is the backend running on :8000?)";
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Submit Complaint";
+      }
+    });
+
+    function renderResult(d) {
+      document.getElementById("r_ticket_id").textContent = d.ticket_id;
+      document.getElementById("r_department").textContent = d.department;
+
+      const pr = document.getElementById("r_priority");
+      pr.textContent = d.priority;
+      pr.className = "badge " + d.priority;
+
+      document.getElementById("r_complaint_type").textContent = d.complaint_type;
+      document.getElementById("r_reason").textContent = d.reason;
+      document.getElementById("r_email_sent").textContent = d.department_email_sent ? "✓ Yes" : "No";
+
+      document.getElementById("r_review_row").style.display = d.needs_human_review ? "flex" : "none";
+
+      const ul = document.getElementById("r_required");
+      ul.innerHTML = "";
+      (d.required_information || []).forEach((item) => {
+        const li = document.createElement("li");
+        li.textContent = item;
+        ul.appendChild(li);
+      });
+
+      document.getElementById("r_customer_response").textContent = d.customer_response;
+
+      result.classList.add("show");
+      result.scrollIntoView({ behavior: "smooth" });
+    }
+  </script>
+</body>
+</html>
